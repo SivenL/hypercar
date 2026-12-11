@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+"""把表盘模块接进 hypercar 既有界面。
+
+幂等：已接过则跳过；锚点找不到或命中多次直接失败，避免静默改错。
+"""
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parent.parent
+SETTINGS = ROOT / "app/src/main/java/io/github/hypercar/settings/SettingsStore.kt"
+HOME = ROOT / "app/src/main/java/io/github/hypercar/carui/CarHomeScreen.kt"
+UI = ROOT / "app/src/main/java/io/github/hypercar/ui/screens/SettingsScreen.kt"
+
+
+def read(p: Path) -> str:
+    return p.read_text(encoding="utf-8")
+
+
+def write(p: Path, text: str) -> None:
+    p.write_text(text, encoding="utf-8")
+
+
+def insert_after(path: Path, anchor: str, insert: str, marker: str) -> None:
+    text = read(path)
+    if marker in text:
+        print(f"[skip] {path.name}: 已接线")
+        return
+    n = text.count(anchor)
+    if n != 1:
+        sys.exit(f"[fail] {path.name}: 锚点命中 {n} 次，需 1 次\n---\n{anchor}\n---")
+    write(path, text.replace(anchor, anchor + insert, 1))
+    print(f"[ok] {path.name}: 已插入")
+
+
+def ensure_import(path: Path, line: str, after: str) -> None:
+    text = read(path)
+    if line in text:
+        return
+    if text.count(after) != 1:
+        sys.exit(f"[fail] {path.name}: import 锚点异常: {after!r}")
+    write(path, text.replace(after, after + line + "\n", 1))
+    print(f"[ok] {path.name}: 已加 import {line.strip()}")
+
+
+# 1) 设置键
+insert_after(
+    SETTINGS,
+    '    var carSource: String\n        get() = p().getString("car_source", "car_ui") ?: "car_ui"\n'
+    '        set(v) = p().edit().putString("car_source", v).apply()',
+    '\n\n'
+    '    /** 仪表盘模式：开启后自绘虚拟屏改画电动车表盘（而不是车机首页）。 */\n'
+    '    var clusterEnabled: Boolean\n'
+    '        get() = p().getBoolean("cluster_enabled", false)\n'
+    '        set(v) = p().edit().putBoolean("cluster_enabled", v).apply()\n\n'
+    '    /** 当前表盘主题 id，取值见 io.github.hypercar.cluster.ClusterThemes.all。 */\n'
+    '    var clusterThemeId: String\n'
+    '        get() = p().getString("cluster_theme_id", "apex") ?: "apex"\n'
+    '        set(v) = p().edit().putString("cluster_theme_id", v).apply()',
+    "clusterThemeId",
+)
+
+# 2) 自绘页面分流 + import
+insert_after(
+    HOME,
+    "fun CarHomeScreen() {",
+    '\n'
+    '    // 表盘模式：整屏交给自绘表盘（仅「画面来源 = 自绘界面」时生效）\n'
+    '    if (SettingsStore.clusterEnabled && SettingsStore.carSource == "car_ui") {\n'
+    '        ClusterScreen(theme = ClusterThemes.byId(SettingsStore.clusterThemeId))\n'
+    '        return\n'
+    '    }',
+    "ClusterThemes.byId",
+)
+ensure_import(HOME, "import io.github.hypercar.cluster.ClusterScreen", "import io.github.hypercar.R\n")
+ensure_import(HOME, "import io.github.hypercar.cluster.ClusterThemes", "import io.github.hypercar.cluster.ClusterScreen\n")
+ensure_import(HOME, "import io.github.hypercar.settings.SettingsStore", "import io.github.hypercar.cluster.ClusterThemes\n")
+
+# 3) 设置页：开关 + 31 张缩略图
+CLUSTER_SECTION = '''/** 仪表盘模式：开关 + 31 套表盘主题横向选择（缩略图是真实绘制出的单帧）。 */
+@Composable
+private fun ClusterSection(connected: Boolean) {
+    var enabled by remember { mutableStateOf(SettingsStore.clusterEnabled) }
+    var themeId by remember { mutableStateOf(SettingsStore.clusterThemeId) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SectionLabel(text = "仪表盘")
+        GlassPanel(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("投屏表盘", color = TextPrimary, style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "把雅迪仪表当成自定义表盘（需画面来源 = Hypercar 界面）",
+                        color = TextSecondary, style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Switch(
+                    checked = enabled,
+                    enabled = !connected,
+                    onCheckedChange = {
+                        enabled = it
+                        SettingsStore.clusterEnabled = it
+                        io.github.hypercar.settings.SettingsRevision.bump()
+                    },
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(io.github.hypercar.cluster.ClusterThemes.all, key = { it.id }) { theme ->
+                    val selected = theme.id == themeId
+                    Column(
+                        Modifier.width(150.dp).clickable(enabled = !connected) {
+                            themeId = theme.id
+                            SettingsStore.clusterThemeId = theme.id
+                            io.github.hypercar.settings.SettingsRevision.bump()
+                        },
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        io.github.hypercar.cluster.ClusterPreview(
+                            theme = theme,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(84.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(androidx.compose.ui.graphics.Color.Black)
+                                .border(
+                                    width = if (selected) 2.dp else 1.dp,
+                                    color = if (selected) ElectricCyan else TextSecondary.copy(alpha = 0.25f),
+                                    shape = RoundedCornerShape(10.dp),
+                                ),
+                        )
+                        Text(
+                            theme.name,
+                            color = if (selected) ElectricCyan else TextPrimary,
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun CarSourceSection('''
+
+insert_after(
+    UI,
+    "@Composable\nfun CarSourceSection(",
+    "",
+    "private fun ClusterSection",
+) if False else None
+
+_ui = read(UI)
+if "private fun ClusterSection" not in _ui:
+    _anchor = "@Composable\nfun CarSourceSection("
+    if _ui.count(_anchor) != 1:
+        sys.exit("[fail] SettingsScreen.kt: CarSourceSection 锚点异常")
+    _ui = _ui.replace(_anchor, CLUSTER_SECTION, 1)
+    write(UI, _ui)
+    print("[ok] SettingsScreen.kt: 已插入 ClusterSection")
+else:
+    print("[skip] SettingsScreen.kt: ClusterSection 已存在")
+
+insert_after(
+    UI,
+    "                if (current == \"car_ui\") {\n                    SelfCallAudioSwitch(!connected)",
+    "\n                    Spacer(Modifier.height(8.dp))\n                    ClusterSection(!connected)",
+    "ClusterSection(!connected)",
+)
+
+ensure_import(UI, "import androidx.compose.foundation.lazy.LazyRow", "import androidx.compose.foundation.verticalScroll\n")
+ensure_import(UI, "import androidx.compose.foundation.lazy.items", "import androidx.compose.foundation.lazy.LazyRow\n")
+
+print("接线完成")
