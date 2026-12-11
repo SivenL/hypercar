@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: cluster-debug-${{ github.ref }}
@@ -97,7 +97,7 @@ jobs:
               print('::error::' + esc(l))
           PY
 
-      - name: 上传 APK
+      - name: 上传 APK 到 Actions 产物
         if: steps.build.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
@@ -105,6 +105,19 @@ jobs:
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: 发布到 Release（免登录下载）
+        if: steps.build.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          APK=$(ls app/build/outputs/apk/debug/*.apk | head -n1)
+          cp "$APK" hypercar-cluster.apk
+          gh release delete cluster-latest --yes --cleanup-tag || true
+          gh release create cluster-latest hypercar-cluster.apk \
+            --title "Hypercar 表盘版（debug 签名）" \
+            --notes "31 套表盘仪表盘 + CarWith/CarLife 投屏导航；提交 ${{ github.sha }}"
 
       - name: 构建失败则整体失败
         if: steps.build.outcome == 'failure'
