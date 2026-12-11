@@ -10,7 +10,7 @@ import androidx.compose.ui.graphics.toArgb
 
 /**
  * 主题契约。新增一套主题 = 新增一个 object 并注册进 [ClusterThemes.all]，
- * 不碰任何业务接线（对应 NinebotDash 的「单文件主题」体验）。
+ * 不碰任何业务接线。
  */
 interface ClusterTheme {
     /** 稳定 id，用于持久化选中项 */
@@ -19,10 +19,10 @@ interface ClusterTheme {
     val name: String
     /** 一句话描述 */
     val summary: String
-    /** 是否为深色底（决定顶部状态栏文字颜色、壁纸遮罩强度） */
+    /** 是否为深色底 */
     val dark: Boolean get() = true
 
-    /** 在给定画布上绘制整帧。guaranteed: 画布宽高比约 1.77，四角 12dp 圆角已被系统裁切 */
+    /** 在给定画布上绘制整帧。 */
     fun DrawScope.render(frame: DashFrame, m: ClusterMetrics)
 }
 
@@ -39,19 +39,21 @@ object ClusterThemes {
 
     fun byId(id: String?): ClusterTheme = all.firstOrNull { it.id == id } ?: default
 
-    /** 设置页分组：手写三套 + 官方 + 社区。 */
-    val official: List<ClusterTheme> get() = all.filter { it.id in OFFICIAL_IDS }
-    val community: List<ClusterTheme> get() = all.filter { it.id !in OFFICIAL_IDS }
-
     private val OFFICIAL_IDS = setOf(
         "freedom", "gearshift", "puremap", "aurorachord", "apex", "warp", "navhud", "cockpit",
         "kinetik", "blade", "hyper", "motosport", "cyber", "track", "daylight", "firefly",
     )
+
+    /** 官方 16 套 */
+    val official: List<ClusterTheme> get() = all.filter { it.id in OFFICIAL_IDS }
+
+    /** 社区 15 套 */
+    val community: List<ClusterTheme> get() = all.filter { it.id !in OFFICIAL_IDS }
 }
 
 /**
- * Canvas 文本工具：Compose 的 drawText 需要 TextMeasurer，在 60fps 表盘里
- * 复用一只 android.graphics.Paint 更省。全部绘制都在同一线程（doFrame）里进行。
+ * Canvas 文本工具：复用一只 android.graphics.Paint，避免 60fps 下每帧构造 TextMeasurer。
+ * 入口是顶层的 [clusterText] 扩展函数。
  */
 internal object ClusterText {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -60,14 +62,15 @@ internal object ClusterText {
     private val bold = Typeface.create("sans-serif-medium", Typeface.BOLD)
     private val italic = Typeface.create("sans-serif-condensed", Typeface.BOLD_ITALIC)
 
-    fun DrawScope.text(
+    fun renderText(
+        scope: DrawScope,
         value: String,
         x: Float,
         y: Float,
         sizePx: Float,
         color: Color,
-        align: Paint.Align = Paint.Align.LEFT,
-        weight: Weight = Weight.Normal,
+        align: Paint.Align,
+        weight: Weight,
         letterSpacing: Float = 1f,
         alpha: Float = 1f,
     ) {
@@ -79,11 +82,24 @@ internal object ClusterText {
             Weight.Medium -> bold
             Weight.Italic -> italic
         }
-        drawContext.canvas.nativeCanvas.drawText(value, x, y, paint)
+        scope.drawContext.canvas.nativeCanvas.drawText(value, x, y, paint)
     }
 
     enum class Weight { Normal, Medium, Italic }
 }
+
+/** 表盘文本入口：DrawScope 里直接 `clusterText(值, x, y, 字号, 颜色)`。 */
+internal fun DrawScope.clusterText(
+    value: String,
+    x: Float,
+    y: Float,
+    sizePx: Float,
+    color: Color,
+    align: Paint.Align = Paint.Align.LEFT,
+    weight: ClusterText.Weight = ClusterText.Weight.Normal,
+    letterSpacing: Float = 1f,
+    alpha: Float = 1f,
+) = ClusterText.renderText(this, value, x, y, sizePx, color, align, weight, letterSpacing, alpha)
 
 /** 圆弧工具：0 在 12 点方向，顺时针为正。 */
 internal fun DrawScope.arcSweep(startDeg: Float, sweepDeg: Float, radius: Float, center: Offset): Pair<Offset, Offset> {

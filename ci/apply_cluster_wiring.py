@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""把表盘模块接进 hypercar 既有界面。
+"""把表盘模块接进 hypercar 既有界面，并修正成员扩展函数的调用语法。
 
 幂等：已接过则跳过；锚点找不到或命中多次直接失败，避免静默改错。
 """
@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SETTINGS = ROOT / "app/src/main/java/io/github/hypercar/settings/SettingsStore.kt"
 HOME = ROOT / "app/src/main/java/io/github/hypercar/carui/CarHomeScreen.kt"
 UI = ROOT / "app/src/main/java/io/github/hypercar/ui/screens/SettingsScreen.kt"
+CLUSTER_DIR = ROOT / "app/src/main/java/io/github/hypercar/cluster"
 
 
 def read(p: Path) -> str:
@@ -27,7 +28,7 @@ def insert_after(path: Path, anchor: str, insert: str, marker: str) -> None:
         return
     n = text.count(anchor)
     if n != 1:
-        sys.exit(f"[fail] {path.name}: 锚点命中 {n} 次，需 1 次\n---\n{anchor}\n---")
+        sys.exit(f"[fail] {path.name}: 锚点命中 {n} 次，需 1 次")
     write(path, text.replace(anchor, anchor + insert, 1))
     print(f"[ok] {path.name}: 已插入")
 
@@ -37,10 +38,17 @@ def ensure_import(path: Path, line: str, after: str) -> None:
     if line in text:
         return
     if text.count(after) != 1:
-        sys.exit(f"[fail] {path.name}: import 锚点异常: {after!r}")
+        sys.exit(f"[fail] {path.name}: import 锚点异常")
     write(path, text.replace(after, after + line + "\n", 1))
     print(f"[ok] {path.name}: 已加 import {line.strip()}")
 
+
+# 0) 成员扩展函数不能用 ClusterText.text(...) 调用，统一改成顶层扩展
+for kt in CLUSTER_DIR.glob("*.kt"):
+    src = read(kt)
+    if "ClusterText.text(" in src:
+        write(kt, src.replace("ClusterText.text(", "clusterText("))
+        print(f"[ok] {kt.name}: ClusterText.text → clusterText")
 
 # 1) 设置键
 insert_after(
@@ -143,20 +151,12 @@ private fun ClusterSection(connected: Boolean) {
 @Composable
 fun CarSourceSection('''
 
-insert_after(
-    UI,
-    "@Composable\nfun CarSourceSection(",
-    "",
-    "private fun ClusterSection",
-) if False else None
-
 _ui = read(UI)
 if "private fun ClusterSection" not in _ui:
     _anchor = "@Composable\nfun CarSourceSection("
     if _ui.count(_anchor) != 1:
         sys.exit("[fail] SettingsScreen.kt: CarSourceSection 锚点异常")
-    _ui = _ui.replace(_anchor, CLUSTER_SECTION, 1)
-    write(UI, _ui)
+    write(UI, _ui.replace(_anchor, CLUSTER_SECTION, 1))
     print("[ok] SettingsScreen.kt: 已插入 ClusterSection")
 else:
     print("[skip] SettingsScreen.kt: ClusterSection 已存在")
