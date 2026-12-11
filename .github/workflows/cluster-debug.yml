@@ -7,7 +7,6 @@ on:
 
 permissions:
   contents: read
-  issues: write
 
 concurrency:
   group: cluster-debug-${{ github.ref }}
@@ -49,6 +48,13 @@ jobs:
       - name: 安装 cargo-ndk
         run: command -v cargo-ndk >/dev/null 2>&1 || cargo install cargo-ndk --locked
 
+      - name: 缓存 rust-core 编译产物
+        uses: actions/cache@v4
+        with:
+          path: rust-core/target
+          key: rust-core-${{ runner.os }}-${{ hashFiles('rust-core/Cargo.toml') }}
+          restore-keys: rust-core-${{ runner.os }}-
+
       - name: 编译 Rust 核心层 → jniLibs
         env:
           ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
@@ -76,15 +82,20 @@ jobs:
           ./gradlew :app:assembleDebug --stacktrace 2>&1 | tee build.log
           exit "${PIPESTATUS[0]}"
 
-      - name: 失败时把日志尾部贴成 issue（便于定位）
+      - name: 失败时把错误打成注解
         if: steps.build.outcome == 'failure'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          tail -c 14000 build.log > tail.txt || true
-          gh issue create --repo "$GITHUB_REPOSITORY" \
-            --title "构建日志 tail $(date -u +%H%M%S)" \
-            --body-file tail.txt || true
+          python3 - <<'PY'
+          lines = open('build.log', encoding='utf-8', errors='replace').read().splitlines()
+          def esc(s):
+              return s.replace('%', '%25').replace('\r', ' ')[:900]
+          picked = [l for l in lines if l.startswith('e: ') or (l.startswith('> Task') and 'FAILED' in l)]
+          if not picked:
+              picked = [l for l in lines if 'error:' in l.lower()][:40] or lines[-30:]
+          print('::error::ANNOT total=%d picked=%d' % (len(lines), len(picked)))
+          for l in picked[:60]:
+              print('::error::' + esc(l))
+          PY
 
       - name: 上传 APK
         if: steps.build.outcome == 'success'
