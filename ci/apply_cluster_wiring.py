@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""把表盘模块接进 hypercar 既有界面，并修正成员扩展函数的调用语法。
+"""把表盘模块接进 hypercar 既有界面，并修正 Kotlin 成员扩展函数的调用语法。
 
 幂等：已接过则跳过；锚点找不到或命中多次直接失败，避免静默改错。
 """
@@ -7,10 +7,13 @@ from pathlib import Path
 import sys
 
 ROOT = Path(__file__).resolve().parent.parent
-SETTINGS = ROOT / "app/src/main/java/io/github/hypercar/settings/SettingsStore.kt"
-HOME = ROOT / "app/src/main/java/io/github/hypercar/carui/CarHomeScreen.kt"
-UI = ROOT / "app/src/main/java/io/github/hypercar/ui/screens/SettingsScreen.kt"
-CLUSTER_DIR = ROOT / "app/src/main/java/io/github/hypercar/cluster"
+PKG = "app/src/main/java/io/github/hypercar"
+SETTINGS = ROOT / PKG / "settings/SettingsStore.kt"
+HOME = ROOT / PKG / "carui/CarHomeScreen.kt"
+UI = ROOT / PKG / "ui/screens/SettingsScreen.kt"
+CATALOG = ROOT / PKG / "cluster/ThemeCatalog.kt"
+SCREEN = ROOT / PKG / "cluster/ClusterScreen.kt"
+CLUSTER_DIR = ROOT / PKG / "cluster"
 
 
 def read(p: Path) -> str:
@@ -19,6 +22,17 @@ def read(p: Path) -> str:
 
 def write(p: Path, text: str) -> None:
     p.write_text(text, encoding="utf-8")
+
+
+def patch(path: Path, old: str, new: str, marker: str) -> None:
+    text = read(path)
+    if marker in text:
+        print(f"[skip] {path.name}: {marker}")
+        return
+    if old not in text:
+        sys.exit(f"[fail] {path.name}: 找不到待替换片段 {old[:60]!r}")
+    write(path, text.replace(old, new))
+    print(f"[ok] {path.name}: {marker}")
 
 
 def insert_after(path: Path, anchor: str, insert: str, marker: str) -> None:
@@ -43,12 +57,23 @@ def ensure_import(path: Path, line: str, after: str) -> None:
     print(f"[ok] {path.name}: 已加 import {line.strip()}")
 
 
-# 0) 成员扩展函数不能用 ClusterText.text(...) 调用，统一改成顶层扩展
-for kt in CLUSTER_DIR.glob("*.kt"):
+# 0a) 成员扩展函数不能用 ClusterText.text(...) 调用，统一改成顶层扩展 clusterText
+for kt in sorted(CLUSTER_DIR.glob("*.kt")):
     src = read(kt)
     if "ClusterText.text(" in src:
         write(kt, src.replace("ClusterText.text(", "clusterText("))
         print(f"[ok] {kt.name}: ClusterText.text → clusterText")
+
+# 0b) 同理：Archetypes.draw(...) → with(Archetypes) { draw(...) }
+patch(
+    CATALOG,
+    "        Archetypes.draw(spec.archetype, frame, m, spec.style, spec.artwork)",
+    "        with(Archetypes) { draw(spec.archetype, frame, m, spec.style, spec.artwork) }",
+    "with(Archetypes)",
+)
+
+# 0c) theme.render(...) → renderWith(theme, ...)
+patch(SCREEN, "theme.render(", "renderWith(theme, ", "renderWith(theme")
 
 # 1) 设置键
 insert_after(
@@ -106,7 +131,7 @@ private fun ClusterSection(connected: Boolean) {
                     onCheckedChange = {
                         enabled = it
                         SettingsStore.clusterEnabled = it
-                        io.github.hypercar.settings.SettingsRevision.bump()
+                        SettingsRevision.bump()
                     },
                 )
             }
@@ -118,7 +143,7 @@ private fun ClusterSection(connected: Boolean) {
                         Modifier.width(150.dp).clickable(enabled = !connected) {
                             themeId = theme.id
                             SettingsStore.clusterThemeId = theme.id
-                            io.github.hypercar.settings.SettingsRevision.bump()
+                            SettingsRevision.bump()
                         },
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {

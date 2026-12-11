@@ -11,6 +11,8 @@ import androidx.compose.ui.graphics.toArgb
 /**
  * 主题契约。新增一套主题 = 新增一个 object 并注册进 [ClusterThemes.all]，
  * 不碰任何业务接线。
+ *
+ * 注意：render 是成员扩展函数，调用必须走 [renderWith]（不能写 theme.render(...)）。
  */
 interface ClusterTheme {
     /** 稳定 id，用于持久化选中项 */
@@ -24,6 +26,11 @@ interface ClusterTheme {
 
     /** 在给定画布上绘制整帧。 */
     fun DrawScope.render(frame: DashFrame, m: ClusterMetrics)
+}
+
+/** 绘制入口：成员扩展函数无法用 theme.render(...) 调用，统一从这里进。 */
+internal fun DrawScope.renderWith(theme: ClusterTheme, frame: DashFrame, m: ClusterMetrics) {
+    with(theme) { render(frame, m) }
 }
 
 object ClusterThemes {
@@ -102,7 +109,7 @@ internal fun DrawScope.clusterText(
 ) = ClusterText.renderText(this, value, x, y, sizePx, color, align, weight, letterSpacing, alpha)
 
 /** 圆弧工具：0 在 12 点方向，顺时针为正。 */
-internal fun DrawScope.arcSweep(startDeg: Float, sweepDeg: Float, radius: Float, center: Offset): Pair<Offset, Offset> {
+internal fun arcSweep(startDeg: Float, sweepDeg: Float, radius: Float, center: Offset): Pair<Offset, Offset> {
     val a0 = Math.toRadians((startDeg - 90).toDouble())
     val a1 = Math.toRadians((startDeg + sweepDeg - 90).toDouble())
     val p0 = Offset(center.x + (radius * kotlin.math.cos(a0)).toFloat(), center.y + (radius * kotlin.math.sin(a0)).toFloat())
