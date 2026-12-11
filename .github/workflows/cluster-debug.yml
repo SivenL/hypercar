@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  issues: write
 
 concurrency:
   group: cluster-debug-${{ github.ref }}
@@ -58,7 +59,6 @@ jobs:
           set -eu
           cd rust-core
           cargo ndk -t arm64-v8a -o ../app/src/main/jniLibs build --release
-          ls -la ../app/src/main/jniLibs/arm64-v8a/
           test -f ../app/src/main/jniLibs/arm64-v8a/libhypercar_core.so
 
       - name: 接线（SettingsStore / CarHomeScreen / SettingsScreen）
@@ -68,15 +68,33 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: 构建 debug APK
+        id: build
+        continue-on-error: true
         run: |
-          set -eu
+          set -o pipefail
           chmod +x gradlew
-          ./gradlew :app:assembleDebug --stacktrace
+          ./gradlew :app:assembleDebug --stacktrace 2>&1 | tee build.log
+          exit "${PIPESTATUS[0]}"
+
+      - name: 失败时把日志尾部贴成 issue（便于定位）
+        if: steps.build.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tail -c 14000 build.log > tail.txt || true
+          gh issue create --repo "$GITHUB_REPOSITORY" \
+            --title "构建日志 tail $(date -u +%H%M%S)" \
+            --body-file tail.txt || true
 
       - name: 上传 APK
+        if: steps.build.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: hypercar-cluster-debug
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: 构建失败则整体失败
+        if: steps.build.outcome == 'failure'
+        run: exit 1
